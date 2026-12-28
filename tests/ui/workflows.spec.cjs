@@ -46,6 +46,33 @@ test.beforeEach(async ({ request, context }, info) => {
     "x-forwarded-for": `ui-${info.testId}-${Date.now()}`,
   });
 });
+test("training keeps guests out of lessons and instructor tools", async ({ page, context, request }) => {
+  await page.goto("/training/07");
+  await expect(page).toHaveURL(/\/login\?next=%2Ftraining%2F07/);
+  await login(context, request, "guest");
+  for (const path of ["/training/07", "/training/setup", "/training/access", "/training/roster"]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { name: "Member access required." })).toBeVisible();
+    await expect(page.getByText("Manage access", { exact: true })).toHaveCount(0);
+  }
+});
+
+test("managers can pre-enroll, change roles and revoke a pending grant", async ({ page, context, request }) => {
+  await login(context, request, "admin");
+  await page.goto("/training/access");
+  await page.getByLabel("Account email").fill("New@ssl.test");
+  await page.getByRole("button", { name: "Save access" }).click();
+  const grant = page.getByRole("listitem").filter({ hasText: "new@ssl.test" });
+  await expect(grant).toContainText("Pending");
+  page.on("dialog", (dialog) => dialog.accept());
+  await grant.getByRole("button", { name: "Make instructor" }).click();
+  await expect(grant.getByRole("button", { name: "Make student" })).toBeVisible();
+  await grant.getByRole("button", { name: "Revoke" }).click();
+  await expect(grant).toContainText("Revoked");
+  await grant.getByRole("button", { name: "Restore" }).click();
+  await expect(grant).toContainText("Pending");
+});
+
 test("mobile menu supports keyboard focus, escape, navigation and active states", async ({
   page,
 }) => {

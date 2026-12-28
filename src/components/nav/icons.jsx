@@ -32,6 +32,12 @@ const ICONS = {
       <path d="M6 4h12l-3 4 3 4H6" />
     </>
   ),
+  training: (
+    <>
+      <path d="m2 9 10-5 10 5-10 5z" />
+      <path d="M6 11v6l6 3 6-3v-6M22 9v7" />
+    </>
+  ),
   kernels: (
     <>
       <path d="M7 7h10v10H7z" />

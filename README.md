@@ -82,6 +82,9 @@ The official web platform for the Security Society at LSU. It combines club info
 | `/` | Recruitment-focused landing page with Discord/CTF actions and the next event |
 | `/events` | Upcoming club events |
 | `/ctf` | Active CTF competition directory |
+| `/training` | SSL members’ private eCTF lessons, setup guide and self-reported progress |
+| `/training/roster` | Instructors’ progress and help requests |
+| `/training/access` | Managers’ email roster and role controls |
 | `/ctf/[competitionId]` | Competition challenges, progress, and leaderboard preview |
 | `/ctf/[competitionId]/leaderboard` | Full competition leaderboard |
 | `/about` | Club information and officer profiles |
@@ -190,7 +193,7 @@ Restart the development server after changing any `NEXT_PUBLIC_*` value because 
 
 ### 3. Apply database migrations
 
-Apply the SQL files in `supabase/migrations/` in numerical order, from `001_ctf_system.sql` through `011_link_events_to_ctf.sql`.
+Apply the SQL files in `supabase/migrations/` in numerical order, from `001_ctf_system.sql` through `012_training.sql`. See **Private training** below before enrolling anyone.
 
 > [!CAUTION]
 > Migration 003 recreates the `events` table. Review and adapt it before applying the migration sequence to a database that already contains event data.
@@ -221,6 +224,21 @@ Create the officer-photo bucket named by `NEXT_PUBLIC_OFFICER_BUCKET` separately
 Add the local and deployed URLs to the Supabase Auth redirect allow list. Password-reset links return to `/reset-password`, and email confirmations return through `/auth/confirm`.
 
 To grant admin access, set `profiles.is_admin` to `true` for the appropriate user. Admin users must also have a completed username and full name.
+
+### Private training
+
+Apply `012_training.sql` after the existing `profiles` table is available. Supabase email confirmation must be enabled. To bootstrap a manager, a database operator runs this once for the intended verified account, checking that exactly one row is returned:
+
+```sql
+insert into public.training_members (email, user_id, member_role)
+select lower(email), id, 'manager' from auth.users
+where id = '<verified account UUID>'::uuid and email_confirmed_at is not null
+returning email;
+```
+
+In **Training → Manage access**, enter a member's account email and select Student or Instructor. Pending entries activate when the member opens Training after confirming the email. No invitation is sent. Instructors can see usernames and self-reported results, not the email list. Revoking access retains progress. After a verified account email change, grant the new email to rebind the same student or instructor. Conflicting grants and manager changes require a database operator: verify the account UUID and update its existing `training_members` row rather than deleting progress. A website admin is not automatically enrolled.
+
+For local lessons set `TRAINING_RANGE_DIR` to the absolute path of a private range checkout. On Vercel set `TRAINING_RANGE_TOKEN` to a server-only fine-grained token with read-only Contents permission on the range repository alone. Set `TRAINING_RANGE_REF` to the same revision as your checkout (defaults to `main`). Use a revision containing all seven modules. Do not expose the token to client code or untrusted preview builds. Lesson access does not grant GitHub permissions; students also need read access to download the local tools.
 
 ### 5. Run the application
 

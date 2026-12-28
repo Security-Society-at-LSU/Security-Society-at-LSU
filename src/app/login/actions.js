@@ -68,6 +68,10 @@ export async function authenticate(_prevState, formData) {
   }
 
   revalidatePath('/', 'layout')
+  const next = formData.get('next')
+  if (intent === 'login' && typeof next === 'string' && /^\/training(\/(0[1-7]|setup|roster|access))?$/.test(next)) {
+    redirect(next)
+  }
   redirect('/account')
 }
 
