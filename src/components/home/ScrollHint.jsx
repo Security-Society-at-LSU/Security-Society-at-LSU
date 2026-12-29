@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useState } from "react";
+import { prefersReducedMotion } from "@/components/intro/storage";
 
 // A small bobbing arrow at the bottom of the landing view that hints there is
 // more below (the footer). It fades out as soon as the visitor starts
@@ -26,7 +27,10 @@ export default function ScrollHint({ targetId }) {
         const target = document.getElementById(targetId);
         if (!target) return;
         e.preventDefault();
-        target.scrollIntoView({ behavior: "smooth", block: "start" });
+        target.scrollIntoView({
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+          block: "start",
+        });
         history.replaceState(null, "", `#${targetId}`);
       }}
     >

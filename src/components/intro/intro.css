@@ -504,22 +504,12 @@ html[data-intro="running"] [data-intro-layer][data-intro-step="3"] { animation-d
   transition: transform 0.25s var(--ease-out), background 0.25s;
 }
 .moon-replay-orb::before {
-  /* A dithered ring, in the same 4px dot screen as the horizon. */
+  /* A dotted ring around the orb; avoids a masked dot screen at this size. */
   content: "";
   position: absolute;
-  inset: 0;
+  inset: 1px;
+  border: 2px dotted rgb(100 255 143 / 0.65);
   border-radius: 50%;
-  background: radial-gradient(
-    circle closest-side,
-    transparent 0 78%,
-    var(--terminal-green) 82%,
-    rgb(100 255 143 / 0.4) 90%,
-    transparent 100%
-  );
-  -webkit-mask-image: radial-gradient(circle, #000 1px, transparent 1.35px);
-  mask-image: radial-gradient(circle, #000 1px, transparent 1.35px);
-  -webkit-mask-size: 3px 3px;
-  mask-size: 3px 3px;
 }
 .moon-replay svg {
   position: relative;
@@ -564,11 +554,10 @@ html[data-intro="running"] [data-intro-layer][data-intro-step="3"] { animation-d
   outline: 2px solid var(--terminal-green);
   outline-offset: 3px;
 }
-/* The whole moon wakes up while its control is hovered. */
+/* The horizon holds at full opacity while its control is hovered. */
 html .lab-page:has(.moon-replay:is(:hover, :focus-visible)) .lab-horizon {
   opacity: 1;
-  filter: brightness(1.35);
-  transition: opacity 0.3s, filter 0.3s;
+  transition: opacity 0.3s;
 }
 /* One pulse after an intro finishes on its own. */
 html[data-intro="live"] .moon-replay-orb {

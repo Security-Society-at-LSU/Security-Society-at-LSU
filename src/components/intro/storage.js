@@ -6,10 +6,10 @@
 // React hydrates, and arms a fail-open watchdog. useIntro takes over once it
 // mounts (INTRO_HYDRATED_EVENT removes the early listeners).
 //
-// The intro always plays for first-time visitors, reduced-motion included.
+// First-time visitors get the intro unless the OS prefers reduced motion.
+// Explicit ?intro=1 and the moon replay still run, reduced-motion included.
 // Automated browsers (navigator.webdriver) are left out so test runs see the
-// page straight away; ?intro=1 forces a run, ?intro=0 turns it off for the
-// browser session.
+// page straight away; ?intro=0 turns it off for the browser session.
 
 const SEEN_KEY = "ssl:intro:v1";
 const LAST_WILDCARDS_KEY = "ssl:intro:last-wildcards";
@@ -75,6 +75,17 @@ export function isMobileViewport() {
   }
 }
 
+// OS-level motion preference. Safe outside the browser and when matchMedia is
+// unavailable.
+export function prefersReducedMotion() {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  } catch {
+    return false;
+  }
+}
+
 function getOverride() {
   try {
     const v = window.sessionStorage.getItem(OVERRIDE_KEY);
@@ -102,6 +113,7 @@ export function shouldAutoplay(pathname, search) {
   const override = getOverride();
   if (override === "0") return false;
   if (override === "1") return true;
+  if (prefersReducedMotion()) return false;
   if (getSeen()) return false;
   try {
     if (window.navigator.webdriver) return false;
@@ -145,7 +157,9 @@ if(o==='0'){try{sessionStorage.setItem('${OVERRIDE_KEY}','0');}catch(e){}}
 else if(!o){try{o=sessionStorage.getItem('${OVERRIDE_KEY}');}catch(e){}}
 var seen=false;
 try{seen=localStorage.getItem('${SEEN_KEY}')==='1';}catch(e){seen=true;}
-if(p==='/'&&o!=='0'&&(o==='1'||(!seen&&!navigator.webdriver))){
+var reduce=false;
+try{reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;}catch(e){}
+if(p==='/'&&o!=='0'&&(o==='1'||(!seen&&!reduce&&!navigator.webdriver))){
   d.setAttribute('data-intro','pending');
   try{performance.mark('${INTRO_PENDING_MARK}');}catch(e){}
 }else{return;}
