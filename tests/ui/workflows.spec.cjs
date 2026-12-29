@@ -41,6 +41,71 @@ async function login(context, request, role = "member") {
   ).json();
   await context.addCookies([sessionCookie(session)]);
 }
+// Playwright sets navigator.webdriver, which skips first-visit intro autoplay.
+// Reduced-motion tests opt out so they exercise the real visitor path.
+async function asRegularBrowser(page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "webdriver", {
+      configurable: true,
+      get: () => false,
+    });
+  });
+}
+function skyAnimations(page) {
+  return page.evaluate(() => {
+    const selectors = [".lab-stars", ".lab-stars--far", ".lab-horizon"];
+    return document
+      .getAnimations()
+      .filter((animation) => {
+        const target = animation.effect?.target;
+        return (
+          target instanceof Element &&
+          selectors.some((selector) => target.matches(selector)) &&
+          animation.playState === "running"
+        );
+      })
+      .map((animation) => ({
+        target: animation.effect.target.className,
+        pseudo: animation.effect.pseudoElement,
+      }));
+  });
+}
+async function waitForSkyTextures(page) {
+  await page.waitForFunction(
+    () => {
+      const selectors = [".lab-stars", ".lab-stars--far", ".lab-horizon"];
+      const groups = selectors.map((selector) => {
+        const node = document.querySelector(selector);
+        if (!node) return [];
+        return [null, "::before"].flatMap((pseudo) => {
+          const image = getComputedStyle(node, pseudo).backgroundImage;
+          return [...image.matchAll(/url\(["']?([^"')]+)["']?\)/g)].map(
+            (match) => new URL(match[1], location.href).href,
+          );
+        });
+      });
+      if (groups.some((urls) => urls.length === 0)) return false;
+      return groups.flat().every((url) =>
+        performance
+          .getEntriesByType("resource")
+          .some((entry) => entry.name === url && entry.responseEnd > 0),
+      );
+    },
+    null,
+    { timeout: 5000 },
+  );
+}
+async function expectNoHorizontalOverflow(page) {
+  const widths = await page.evaluate(async () => {
+    let widest = 0;
+    for (let frame = 0; frame < 6; frame++) {
+      widest = Math.max(widest, document.documentElement.scrollWidth);
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    }
+    return { widest, viewport: window.innerWidth };
+  });
+  expect(widths.widest).toBeLessThanOrEqual(widths.viewport);
+}
 test.beforeEach(async ({ request, context }, info) => {
   await request.post(`${fixture}/__reset`, { data: {} });
   await context.setExtraHTTPHeaders({
@@ -528,6 +593,106 @@ test("skip link and no hydration errors on public pages, with reduced motion emu
   }
   expect(errors).toEqual([]);
 });
+test("reduced motion leaves a fresh home visit without intro autoplay and keeps content visible", async ({
+  page,
+}) => {
+  await asRegularBrowser(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Skip intro" })).toBeHidden();
+  await expect(page.locator(".intro-shell")).toBeHidden();
+  await expect(page.locator("html")).not.toHaveAttribute(
+    "data-intro",
+    /pending|running/,
+  );
+  const heading = page.getByRole("heading", { level: 1 });
+  await expect(heading).toContainText("Stay curious.");
+  await expect(heading).toHaveCSS("opacity", "1");
+  await expect(
+    page.getByRole("complementary", { name: "Featured event" }),
+  ).toBeVisible();
+  await expect(page.getByRole("link", { name: "Replay intro" })).toBeVisible();
+});
+
+test("reduced motion still allows an explicit intro replay and skip", async ({
+  page,
+}) => {
+  await asRegularBrowser(page);
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await page.waitForLoadState("networkidle");
+  await expect(page.getByRole("button", { name: "Skip intro" })).toBeHidden();
+  await page.getByRole("link", { name: "Replay intro" }).click();
+  const skip = page.getByRole("button", { name: "Skip intro" });
+  await expect(skip).toBeVisible();
+  await skip.click();
+  await expect(skip).toBeHidden();
+  await expect(page.locator("html")).not.toHaveAttribute(
+    "data-intro",
+    /pending|running|skipping/,
+  );
+  await expect(page).toHaveURL("/");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveCSS(
+    "opacity",
+    "1",
+  );
+});
+
+test("reduced motion keeps the starfield and moon still", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect
+    .poll(async () => skyAnimations(page), { timeout: 1000 })
+    .toEqual([]);
+});
+
+test("normal motion navigates without horizontal overflow while the textured sky moves", async ({
+  page,
+  context,
+}) => {
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  const runId = Date.now();
+  for (const [width, height] of [
+    [1280, 800],
+    [375, 812],
+  ]) {
+    await context.setExtraHTTPHeaders({
+      "x-forwarded-for": `ui-sky-${runId}-${width}`,
+    });
+    await page.setViewportSize({ width, height });
+    await page.goto("/");
+    await waitForSkyTextures(page);
+    expect((await skyAnimations(page)).length).toBeGreaterThan(0);
+    await expectNoHorizontalOverflow(page);
+    for (const [label, path, heading] of [
+      ["Events", "/events", "Upcoming Events"],
+      ["CTF", "/ctf", "CTF Competitions"],
+      ["About", "/about", "Meet our officers"],
+    ]) {
+      if (width < 900) {
+        await page.getByRole("button", { name: "Open navigation" }).click();
+        await page
+          .getByRole("navigation", { name: "Mobile navigation" })
+          .getByRole("link", { name: label, exact: true })
+          .click();
+      } else {
+        await page
+          .getByRole("navigation", { name: "Main navigation" })
+          .getByRole("link", { name: label, exact: true })
+          .click();
+      }
+      await expect(page).toHaveURL(path);
+      await expect(
+        page.getByRole("heading", { level: 1, name: heading }),
+      ).toBeVisible();
+      expect((await skyAnimations(page)).length).toBeGreaterThan(0);
+      await expectNoHorizontalOverflow(page);
+    }
+  }
+});
+
 test("preview transitions follow the flag and navigation works without browser support", async ({
   page,
 }) => {
