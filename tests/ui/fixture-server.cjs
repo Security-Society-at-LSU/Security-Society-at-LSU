@@ -4,12 +4,24 @@ const { randomUUID } = require("node:crypto");
 const competitionId = "00000000-0000-4000-8000-000000000001";
 let db;
 let scenario;
+let requireEmailConfirmation = false;
+// An interactive preview can use the local test server without exposing its
+// test-control endpoints, permissive login or unsigned session shortcuts.
+const previewPassword = process.env.SSL_PREVIEW_PASSWORD;
+const sessions = new Map();
 function reset(mode = "normal") {
   scenario = mode;
+  requireEmailConfirmation = mode === "confirm-signup";
   const start = new Date(Date.now() - 3600000).toISOString();
   const end = new Date(Date.now() + 86400000).toISOString();
   db = {
-    profiles: ["member", "admin", "incomplete"].map((id) => ({
+    training_members: [
+      { email: "member@ssl.test", user_id: "member", member_role: "student", active: true },
+      { email: "admin@ssl.test", user_id: "admin", member_role: "manager", active: true },
+      { email: "coach@ssl.test", user_id: "coach", member_role: "instructor", active: true },
+    ],
+    training_progress: [],
+    profiles: ["member", "admin", "incomplete", "guest", "coach"].map((id) => ({
       id,
       username: id === "incomplete" ? "" : id,
       full_name: id === "incomplete" ? "" : "SSL Tester",
@@ -75,6 +87,7 @@ function reset(mode = "normal") {
     ctf_hint_unlocks: [],
     ctf_submissions: [],
     ctf_collaborators: [],
+    pending_confirmations: [],
   };
   if (mode === "empty") {
     db.events = [];
@@ -112,30 +125,46 @@ function reset(mode = "normal") {
     ).toISOString();
   }
 }
-function user(id) {
+function user(id, email = `${id}@ssl.test`) {
   return {
     id,
     aud: "authenticated",
     role: "authenticated",
-    email: `${id}@ssl.test`,
+    email,
     app_metadata: { provider: "email", providers: ["email"] },
     user_metadata: {},
     created_at: "2026-01-01T00:00:00Z",
   };
 }
-function session(id) {
+function session(id, email) {
   const encode = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
   const exp = Math.floor(Date.now() / 1000) + 3600;
+  const access = `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub: id, exp, role: "authenticated" })}.${randomUUID()}`;
+  const refresh = previewPassword ? randomUUID() : `fixture-${id}`;
+  if (previewPassword) {
+    sessions.set(access, id);
+    sessions.set(refresh, id);
+  }
   return {
-    access_token: `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub: id, exp, role: "authenticated" })}.fixture`,
-    refresh_token: `fixture-${id}`,
+    access_token: access,
+    refresh_token: refresh,
     token_type: "bearer",
     expires_in: 3600,
     expires_at: exp,
-    user: user(id),
+    user: user(id, email),
   };
 }
+function accountId(email) {
+  return email === "guest@ssl.test"
+    ? "guest"
+    : email?.startsWith("admin")
+      ? "admin"
+      : email?.startsWith("incomplete")
+        ? "incomplete"
+        : "member";
+}
 function identity(req) {
+  if (previewPassword) return sessions.get(req.headers.authorization?.split(" ")[1]);
   try {
     return JSON.parse(
       Buffer.from(req.headers.authorization.split(".")[1], "base64url"),
@@ -183,6 +212,7 @@ http
     } catch {
       body = {};
     }
+    if (previewPassword && url.pathname.startsWith("/__")) return send({}, 404);
     if (url.pathname === "/__reset") {
       reset(body.scenario);
       return send({ ok: true });
@@ -191,12 +221,25 @@ http
     if (url.pathname === "/__session")
       return send(session(url.searchParams.get("role") || "member"));
     const id = identity(req);
+    if (previewPassword) {
+      if (url.pathname === "/auth/v1/token") {
+        const login = db.profiles.find((p) => `${p.id}@ssl.test` === body.email);
+        const account = url.searchParams.get("grant_type") === "refresh_token"
+          ? sessions.get(body.refresh_token)
+          : body.password === previewPassword && login?.id;
+        return account ? send(session(account)) : send({ msg: "Invalid login credentials" }, 400);
+      }
+      if (url.pathname.startsWith("/auth/v1/") &&
+          !["/auth/v1/user", "/auth/v1/logout"].includes(url.pathname)) return send({}, 403);
+      if (url.pathname.startsWith("/rest/") && req.method !== "GET" &&
+          !url.pathname.startsWith("/rest/v1/rpc/") &&
+          url.pathname !== "/rest/v1/training_progress") return send({}, 403);
+      if (url.pathname === "/auth/v1/logout") sessions.delete(req.headers.authorization?.split(" ")[1]);
+      if (url.pathname.includes("/training_") && !id) return send({}, 403);
+    }
     if (url.pathname.startsWith("/auth/v1/")) {
-      if (url.pathname.endsWith("/token") || url.pathname.endsWith("/signup")) {
-        if (
-          url.pathname.endsWith("/token") &&
-          url.searchParams.get("grant_type") === "refresh_token"
-        ) {
+      if (url.pathname.endsWith("/token")) {
+        if (url.searchParams.get("grant_type") === "refresh_token") {
           const fresh = /^fixture-(.+)$/.exec(body.refresh_token);
           if (fresh) return send(session(fresh[1]));
           return send(
@@ -213,15 +256,44 @@ http
             { msg: "Invalid login credentials", code: "invalid_credentials" },
             400,
           );
-        return send(
-          session(
-            body.email?.startsWith("admin")
-              ? "admin"
-              : body.email?.startsWith("incomplete")
-                ? "incomplete"
-                : "member",
-          ),
+        return send(session(accountId(body.email)));
+      }
+      if (url.pathname.endsWith("/signup")) {
+        const email = String(body.email || "");
+        const account = accountId(email);
+        if (requireEmailConfirmation) {
+          const token_hash = `confirm-${randomUUID()}`;
+          db.pending_confirmations.push({
+            token_hash,
+            type: "email",
+            email,
+            user_id: account,
+            redirect_to: url.searchParams.get("redirect_to") || "",
+          });
+          return send(user(account, email));
+        }
+        return send(session(account, email));
+      }
+      if (url.pathname.endsWith("/verify")) {
+        const pending = db.pending_confirmations.find(
+          (entry) =>
+            entry.token_hash === body.token_hash &&
+            (body.type === entry.type ||
+              (entry.type === "email" && body.type === "signup")),
         );
+        if (!pending)
+          return send(
+            {
+              code: 403,
+              error_code: "otp_expired",
+              msg: "Email link is invalid or has expired",
+            },
+            403,
+          );
+        db.pending_confirmations = db.pending_confirmations.filter(
+          (entry) => entry !== pending,
+        );
+        return send(session(pending.user_id, pending.email));
       }
       if (url.pathname.endsWith("/user"))
         return id ? send(user(id)) : send({ msg: "No session" }, 401);
@@ -241,7 +313,40 @@ http
     const table = url.pathname.split("/").pop();
     if (scenario === "error" && ["events", "ctf_competitions"].includes(table))
       return send({ message: "Fixture unavailable", code: "42501" }, 503);
+    const enrolled = db.training_members.find((m) => m.active && m.user_id === id);
     if (url.pathname.includes("/rpc/")) {
+      if (table === "training_membership") {
+        const grant = enrolled || db.training_members.find((m) =>
+          m.active && !m.user_id && m.email === `${id}@ssl.test`);
+        if (grant) grant.user_id = id;
+        return send(grant?.member_role || null);
+      }
+      if (table === "training_access_list" || table === "set_training_access") {
+        if (enrolled?.member_role !== "manager") return send({}, 403);
+        if (table === "training_access_list") {
+          return send(db.training_members.map(({ email, member_role, user_id, active }) => ({
+            email, member_role, state: !active ? "Revoked" : user_id ? "Active" : "Pending",
+          })));
+        }
+        const existing = db.training_members.find((m) => m.email === body.p_email);
+        if (existing?.member_role === "manager") return send(false);
+        if (body.p_role === "revoke" && existing) existing.active = false;
+        else if (["student", "instructor"].includes(body.p_role)) {
+          const grant = { email: body.p_email, member_role: body.p_role, active: true };
+          if (existing) Object.assign(existing, grant);
+          else db.training_members.push(grant);
+        } else return send(false);
+        return send(true);
+      }
+      if (table === "training_roster") {
+        if (!["instructor", "manager"].includes(enrolled?.member_role)) return send({}, 403);
+        return send(db.training_members.filter((m) => m.active && m.user_id).map(({ user_id }) => ({
+          user_id,
+          username: db.profiles.find((p) => p.id === user_id)?.username,
+          progress: Object.fromEntries(db.training_progress.filter((p) => p.user_id === user_id)
+            .map((p) => [p.module_id, p.status])),
+        })));
+      }
       if (table === "get_competition_leaderboard") {
         const entries = [
           {
@@ -326,6 +431,17 @@ http
       return send([]);
     }
     let rows = (db[table] || []).map((row) => ({ ...row }));
+    if (table === "training_members") return send({}, 403);
+    if (table === "training_progress") {
+      if (!enrolled) return send({}, 403);
+      rows = rows.filter((row) => row.user_id === id);
+      if (req.method !== "GET") {
+        if (req.method !== "POST" || body.user_id !== id)
+          return send({}, 403);
+        const previous = rows.find((row) => row.module_id === body.module_id);
+        body = { ...body, id: previous?.id || randomUUID() };
+      }
+    }
     const select = url.searchParams.get("select") || "*";
     if (select.includes("competition:"))
       rows = rows.map((row) => ({

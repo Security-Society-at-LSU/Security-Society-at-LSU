@@ -1,5 +1,6 @@
 "use client";
-import { useActionState, useState } from "react";
+import { Suspense, useActionState, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import AuthFrame from "@/components/layout/AuthFrame";
 import {
   ActionLink,
@@ -9,7 +10,14 @@ import {
 } from "@/components/ui/primitives";
 import ResetRequest from "./reset-request";
 import { authenticate } from "./actions";
+import { safeReturnPath } from "../../../utils/auth/returnPath";
 const initialState = { type: null, message: null };
+
+function ReturnPath() {
+  const params = useSearchParams();
+  return <input type="hidden" name="next" value={safeReturnPath(params.get("next"))} />;
+}
+
 export default function LoginPage() {
   const [state, formAction, pending] = useActionState(
     authenticate,
@@ -24,6 +32,7 @@ export default function LoginPage() {
       <p className="lab-eyebrow">Account access</p>
       <h2>Welcome back.</h2>
       <form className="mt-6 space-y-5" action={formAction} aria-busy={pending}>
+        <Suspense fallback={null}><ReturnPath /></Suspense>
         <Field
           label="Email"
           id="email"

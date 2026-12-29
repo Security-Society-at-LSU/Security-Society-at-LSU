@@ -82,6 +82,9 @@ The official web platform for the Security Society at LSU. It combines club info
 | `/` | Recruitment-focused landing page with Discord/CTF actions and the next event |
 | `/events` | Upcoming club events |
 | `/ctf` | Active CTF competition directory |
+| `/training` | SSL members’ private eCTF lessons, setup guide and self-reported progress |
+| `/training/roster` | Instructors’ progress and help requests |
+| `/training/access` | Managers’ email roster and role controls |
 | `/ctf/[competitionId]` | Competition challenges, progress, and leaderboard preview |
 | `/ctf/[competitionId]/leaderboard` | Full competition leaderboard |
 | `/about` | Club information and officer profiles |
@@ -190,7 +193,7 @@ Restart the development server after changing any `NEXT_PUBLIC_*` value because 
 
 ### 3. Apply database migrations
 
-Apply the SQL files in `supabase/migrations/` in numerical order, from `001_ctf_system.sql` through `011_link_events_to_ctf.sql`.
+Apply the SQL files in `supabase/migrations/` in numerical order, from `001_ctf_system.sql` through `012_training.sql`. See **Private training** below before enrolling anyone.
 
 > [!CAUTION]
 > Migration 003 recreates the `events` table. Review and adapt it before applying the migration sequence to a database that already contains event data.
@@ -205,7 +208,7 @@ In **Admin → Events → New/Edit**, select an optional CTF competition and pro
 
 The homepage features the first visible current or upcoming event by start time. While that event is live, the card shows **Open CTF**, which goes to `/ctf/[competitionId]` when the event links a visible competition and to `/ctf` otherwise. An upcoming event shows its start time and **All events**. The events listing also shows each available linked CTF, including for upcoming events. The event schedule controls the featured card; competition schedules still control submissions. Linking an event does not change competition permissions or submission times. The featured card is evaluated when the homepage is rendered; an already-open page needs a refresh to reflect schedule changes.
 
-Run `npm test` for event/CTF regression checks and `npm run build` for the production build.
+Run `npm test` for event, CTF, catalog and training database checks. The training tests run migration 012 against an isolated PostgreSQL instance (PGlite), not your linked Supabase project. `npm run test:ui` uses a local authentication fixture and sample lessons; it does not require private range access.
 
 Migration 008 adds the event image path but does not create the Storage bucket. In Supabase Storage, create a public `event-media` bucket with:
 
@@ -218,9 +221,36 @@ Create the officer-photo bucket named by `NEXT_PUBLIC_OFFICER_BUCKET` separately
 
 ### 4. Configure authentication
 
-Add the local and deployed URLs to the Supabase Auth redirect allow list. Password-reset links return to `/reset-password`, and email confirmations return through `/auth/confirm`.
+Set `NEXT_PUBLIC_SITE_URL` to the app origin. In Supabase Auth, add `/account`, `/reset-password`, `/training`, and `/training/*` for each trusted app origin to the redirect allow list. Set **Site URL** to the app origin that should handle email confirmations.
+
+For **Confirm signup**, use this email link so a new member can open a lesson after confirming, including in another browser:
+
+```html
+<a href="{{ .SiteURL }}/auth/confirm?token_hash={{ .TokenHash }}&amp;type=email&amp;next={{ .RedirectTo }}">Confirm your email</a>
+```
+
+The app accepts only known training pages as return destinations. Other destinations fall back to `/account`. Email confirmation does not grant training access.
 
 To grant admin access, set `profiles.is_admin` to `true` for the appropriate user. Admin users must also have a completed username and full name.
+
+### Private training
+
+Apply `012_training.sql` after the existing `profiles` table is available. Supabase email confirmation must be enabled. To bootstrap a manager, a database operator runs this once for the intended verified account, checking that exactly one row is returned:
+
+```sql
+insert into public.training_members (email, user_id, member_role)
+select lower(email), id, 'manager' from auth.users
+where id = '<verified account UUID>'::uuid and email_confirmed_at is not null
+returning email;
+```
+
+In **Training → Manage access**, enter a member's account email and select Student or Instructor. Pending entries activate when the member opens Training after confirming the email. No invitation is sent. Instructors can see usernames and self-reported results, not the email list. Revoking access retains progress. A website admin is not automatically enrolled.
+
+After a student or instructor changes their email, grant the **new verified address** and select the intended role. This keeps their progress and replaces any unclaimed entry for that address, including a revoked one. The old address can be revoked, but not restored or promoted. If the new address is already bound to another account, or a manager needs a change, ask a database operator to check both account IDs. Do not delete a claimed membership: that also deletes its progress.
+
+For local lessons set `TRAINING_RANGE_DIR` to the absolute path of a private range checkout. On Vercel set `TRAINING_RANGE_TOKEN` to a server-only fine-grained token with read-only Contents permission on the range repository alone. Set `TRAINING_RANGE_REF` to the same revision as your checkout (defaults to `main`). Use a revision containing all eight modules. Do not expose the token to client code or untrusted preview builds. Lesson access does not grant GitHub permissions; students also need read access to download the local tools.
+
+The range README lists modules 00–07. If a row is missing or malformed, the other lessons stay accessible. For a repeatable deployment, pin `TRAINING_RANGE_REF` to a tested commit containing all eight lessons and the setup guide.
 
 ### 5. Run the application
 

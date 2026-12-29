@@ -2,6 +2,7 @@ export const NAV_LINKS = [
   { href: "/", label: "Home", icon: "home" },
   { href: "/events", label: "Events", icon: "events" },
   { href: "/ctf", label: "CTF", icon: "ctf" },
+  { href: "/training", label: "Training", icon: "training" },
   { href: "/kernels", label: "Kernels", icon: "kernels" },
   { href: "/about", label: "About", icon: "about" },
 ];
