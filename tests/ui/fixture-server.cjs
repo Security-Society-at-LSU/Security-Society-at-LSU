@@ -4,12 +4,14 @@ const { randomUUID } = require("node:crypto");
 const competitionId = "00000000-0000-4000-8000-000000000001";
 let db;
 let scenario;
+let requireEmailConfirmation = false;
 // An interactive preview can use the local test server without exposing its
 // test-control endpoints, permissive login or unsigned session shortcuts.
 const previewPassword = process.env.SSL_PREVIEW_PASSWORD;
 const sessions = new Map();
 function reset(mode = "normal") {
   scenario = mode;
+  requireEmailConfirmation = mode === "confirm-signup";
   const start = new Date(Date.now() - 3600000).toISOString();
   const end = new Date(Date.now() + 86400000).toISOString();
   db = {
@@ -85,6 +87,7 @@ function reset(mode = "normal") {
     ctf_hint_unlocks: [],
     ctf_submissions: [],
     ctf_collaborators: [],
+    pending_confirmations: [],
   };
   if (mode === "empty") {
     db.events = [];
@@ -122,18 +125,18 @@ function reset(mode = "normal") {
     ).toISOString();
   }
 }
-function user(id) {
+function user(id, email = `${id}@ssl.test`) {
   return {
     id,
     aud: "authenticated",
     role: "authenticated",
-    email: `${id}@ssl.test`,
+    email,
     app_metadata: { provider: "email", providers: ["email"] },
     user_metadata: {},
     created_at: "2026-01-01T00:00:00Z",
   };
 }
-function session(id) {
+function session(id, email) {
   const encode = (v) => Buffer.from(JSON.stringify(v)).toString("base64url");
   const exp = Math.floor(Date.now() / 1000) + 3600;
   const access = `${encode({ alg: "HS256", typ: "JWT" })}.${encode({ sub: id, exp, role: "authenticated" })}.${randomUUID()}`;
@@ -148,8 +151,17 @@ function session(id) {
     token_type: "bearer",
     expires_in: 3600,
     expires_at: exp,
-    user: user(id),
+    user: user(id, email),
   };
+}
+function accountId(email) {
+  return email === "guest@ssl.test"
+    ? "guest"
+    : email?.startsWith("admin")
+      ? "admin"
+      : email?.startsWith("incomplete")
+        ? "incomplete"
+        : "member";
 }
 function identity(req) {
   if (previewPassword) return sessions.get(req.headers.authorization?.split(" ")[1]);
@@ -226,11 +238,8 @@ http
       if (url.pathname.includes("/training_") && !id) return send({}, 403);
     }
     if (url.pathname.startsWith("/auth/v1/")) {
-      if (url.pathname.endsWith("/token") || url.pathname.endsWith("/signup")) {
-        if (
-          url.pathname.endsWith("/token") &&
-          url.searchParams.get("grant_type") === "refresh_token"
-        ) {
+      if (url.pathname.endsWith("/token")) {
+        if (url.searchParams.get("grant_type") === "refresh_token") {
           const fresh = /^fixture-(.+)$/.exec(body.refresh_token);
           if (fresh) return send(session(fresh[1]));
           return send(
@@ -247,17 +256,44 @@ http
             { msg: "Invalid login credentials", code: "invalid_credentials" },
             400,
           );
-        return send(
-          session(
-            body.email === "guest@ssl.test"
-              ? "guest"
-              : body.email?.startsWith("admin")
-              ? "admin"
-              : body.email?.startsWith("incomplete")
-                ? "incomplete"
-                : "member",
-          ),
+        return send(session(accountId(body.email)));
+      }
+      if (url.pathname.endsWith("/signup")) {
+        const email = String(body.email || "");
+        const account = accountId(email);
+        if (requireEmailConfirmation) {
+          const token_hash = `confirm-${randomUUID()}`;
+          db.pending_confirmations.push({
+            token_hash,
+            type: "email",
+            email,
+            user_id: account,
+            redirect_to: url.searchParams.get("redirect_to") || "",
+          });
+          return send(user(account, email));
+        }
+        return send(session(account, email));
+      }
+      if (url.pathname.endsWith("/verify")) {
+        const pending = db.pending_confirmations.find(
+          (entry) =>
+            entry.token_hash === body.token_hash &&
+            (body.type === entry.type ||
+              (entry.type === "email" && body.type === "signup")),
         );
+        if (!pending)
+          return send(
+            {
+              code: 403,
+              error_code: "otp_expired",
+              msg: "Email link is invalid or has expired",
+            },
+            403,
+          );
+        db.pending_confirmations = db.pending_confirmations.filter(
+          (entry) => entry !== pending,
+        );
+        return send(session(pending.user_id, pending.email));
       }
       if (url.pathname.endsWith("/user"))
         return id ? send(user(id)) : send({ msg: "No session" }, 401);

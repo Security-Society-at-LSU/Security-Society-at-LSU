@@ -10,11 +10,12 @@ import {
 } from "@/components/ui/primitives";
 import ResetRequest from "./reset-request";
 import { authenticate } from "./actions";
+import { safeReturnPath } from "../../../utils/auth/returnPath";
 const initialState = { type: null, message: null };
 
 function ReturnPath() {
   const params = useSearchParams();
-  return <input type="hidden" name="next" value={params.get("next") || ""} />;
+  return <input type="hidden" name="next" value={safeReturnPath(params.get("next"))} />;
 }
 
 export default function LoginPage() {

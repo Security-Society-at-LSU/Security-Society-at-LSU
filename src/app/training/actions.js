@@ -32,7 +32,14 @@ export async function changeAccess(previous, formData) {
   const { data, error } = await supabase.rpc('set_training_access', {
     p_email: email, p_role: role,
   });
-  if (error || !data) return { error: 'Access not changed. Check the email and permissions.' };
+  if (error) return { error: 'Could not change access. Try again.' };
+  if (!data) {
+    return {
+      error: role === 'revoke'
+        ? `No editable training membership uses ${email}.`
+        : `Access not changed for ${email}. Grant the account's current verified email instead (manager access cannot be changed here); if ${email} is already bound to another account, ask a database operator to resolve it.`,
+    };
+  }
   revalidatePath('/training', 'layout');
   return { message: role === 'revoke' ? `Revoked access for ${email}.` : `Saved ${email} as ${role}.` };
 }

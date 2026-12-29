@@ -58,44 +58,106 @@ language sql stable security definer set search_path = '' as $$
   group by m.user_id, p.username order by p.username, m.user_id;
 $$;
 
+drop function if exists public.training_access_list();
 create function public.training_access_list()
-returns table (email text, member_role text, state text)
+returns table (email text, member_role text, state text, email_changed boolean)
 language sql stable security definer set search_path = '' as $$
   select m.email, m.member_role, case
     when not m.active then 'Revoked' when m.user_id is null then 'Pending'
     when u.email_confirmed_at is null or lower(u.email) is distinct from m.email then 'Email changed'
-    else 'Active' end
+    else 'Active' end,
+    m.user_id is not null
+      and (u.email_confirmed_at is null or lower(u.email) is distinct from m.email)
   from public.training_members m left join auth.users u on u.id = m.user_id
   where (select public.training_role()) = 'manager' order by m.email;
 $$;
 
-create function public.set_training_access(p_email text, p_role text) returns boolean
+create or replace function public.set_training_access(p_email text, p_role text) returns boolean
 language plpgsql security definer set search_path = '' as $$
+declare
+  v_email text := lower(btrim(coalesce(p_email, '')));
+  v_target_user uuid;
+  v_target_role text;
+  v_account_user uuid;
+  v_bound_email text;
+  v_bound_role text;
 begin
   if public.training_role() is distinct from 'manager' then return false; end if;
-  if p_role = 'revoke' then
-    update public.training_members set active = false
-      where email = lower(btrim(p_email)) and member_role <> 'manager';
-  elsif p_role in ('student', 'instructor') then
-    -- An explicit grant to a verified account's new address can rebind its
-    -- existing row without abandoning progress or transferring a manager role.
-    update public.training_members m set email = lower(u.email), member_role = p_role, active = true
-      from auth.users u where u.id = m.user_id and u.email_confirmed_at is not null
-        and lower(u.email) = lower(btrim(p_email)) and m.email <> lower(u.email)
-        and m.member_role <> 'manager'
-        and not exists (select 1 from public.training_members other where other.email = lower(u.email));
-    if found then return true; end if;
-    if exists (select 1 from auth.users u join public.training_members m on m.user_id = u.id
-               where lower(u.email) = lower(btrim(p_email)) and m.email <> lower(u.email))
-      then return false;
-    end if;
-    insert into public.training_members as m (email, member_role)
-      values (lower(btrim(p_email)), p_role)
-      on conflict (email) do update set member_role = excluded.member_role, active = true
-      where m.member_role <> 'manager';
-  else return false;
+  if length(v_email) > 254
+    or v_email !~ '^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$' then
+    return false;
   end if;
-  return found;
+
+  if p_role = 'revoke' then
+    -- Revoking the stored membership address works even after the bound
+    -- account's email changed away from it.
+    update public.training_members set active = false
+      where email = v_email and member_role <> 'manager';
+    return found;
+  end if;
+  if p_role is null or p_role not in ('student', 'instructor') then return false; end if;
+
+  select m.user_id, m.member_role into v_target_user, v_target_role
+    from public.training_members m where m.email = v_email for update;
+
+  if found then
+    if v_target_role = 'manager' then return false; end if;
+    -- A bound row is editable only while its account's verified email matches.
+    if v_target_user is not null and not exists (
+      select 1 from auth.users u
+      where u.id = v_target_user and u.email_confirmed_at is not null
+        and lower(u.email) = v_email
+    ) then
+      return false;
+    end if;
+  end if;
+
+  select u.id into v_account_user
+    from auth.users u
+    where lower(u.email) = v_email and u.email_confirmed_at is not null
+    limit 1;
+
+  if v_account_user is not null then
+    select m.email, m.member_role into v_bound_email, v_bound_role
+      from public.training_members m
+      where m.user_id = v_account_user and m.email <> v_email
+      for update;
+    if found then
+      -- Do not edit manager rows, and never replace a row bound to another account.
+      if v_bound_role = 'manager' or v_target_user is not null then return false; end if;
+      if v_target_role is not null then
+        -- Drop an unclaimed pending/revoked row at the new address; the bound
+        -- row keeps its user_id and progress.
+        delete from public.training_members where email = v_email and user_id is null;
+      end if;
+      update public.training_members
+        set email = v_email, member_role = p_role, active = true
+        where user_id = v_account_user and email = v_bound_email and member_role <> 'manager';
+      return found;
+    end if;
+  end if;
+
+  -- An unverified new address for an account with a bound membership must be
+  -- verified before it can replace the old address; do not create a dead row.
+  if exists (
+    select 1 from auth.users u
+    join public.training_members m on m.user_id = u.id
+    where lower(u.email) = v_email and u.email_confirmed_at is null
+      and m.email <> v_email
+  ) then
+    return false;
+  end if;
+
+  if v_target_role is not null then
+    update public.training_members
+      set member_role = p_role, active = true
+      where email = v_email and member_role <> 'manager';
+    return found;
+  end if;
+
+  insert into public.training_members (email, member_role)
+    values (v_email, p_role);
+  return true;
 end;
 $$;
 

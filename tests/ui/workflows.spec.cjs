@@ -1,4 +1,5 @@
 const { test, expect } = require("@playwright/test");
+const { readFileSync, writeFileSync } = require("node:fs");
 const fixture = "http://127.0.0.1:54329";
 const competition = "/ctf/00000000-0000-4000-8000-000000000001";
 function sessionCookie(session) {
@@ -71,6 +72,83 @@ test("managers can pre-enroll, change roles and revoke a pending grant", async (
   await expect(grant).toContainText("Revoked");
   await grant.getByRole("button", { name: "Restore" }).click();
   await expect(grant).toContainText("Pending");
+});
+
+test("student reports help and passes module 00 from the training dashboard", async ({
+  page,
+  context,
+  request,
+}) => {
+  await login(context, request);
+  await page.goto("/");
+  await page
+    .getByRole("navigation", { name: "Main navigation" })
+    .getByRole("link", { name: "Training" })
+    .click();
+  await expect(page).toHaveURL("/training");
+  await expect(
+    page.getByRole("heading", { name: "eCTF practice range" }),
+  ).toBeVisible();
+  await expect(page.getByText("New to C? Start here")).toBeVisible();
+  await page.getByRole("link", { name: /Lesson 00/ }).click();
+  await expect(page).toHaveURL("/training/00");
+  await expect(page.getByRole("heading", { name: "Lesson 00" })).toBeVisible();
+  await page.getByLabel("Your progress").selectOption("help");
+  await page.getByRole("button", { name: "Save progress" }).click();
+  await expect(page.getByRole("main").getByRole("status")).toContainText("Saved: Need help");
+
+  await login(context, request, "coach");
+  await page.goto("/training/roster");
+  const row = page
+    .getByRole("row")
+    .filter({ has: page.getByRole("rowheader", { name: "member" }) });
+  await expect(row).toContainText("Need help");
+  await expect(page.locator(".lab-summary")).toContainText("Need help: 1");
+
+  await login(context, request);
+  await page.goto("/training/00");
+  await page.getByLabel("Your progress").selectOption("passed");
+  await page.getByRole("button", { name: "Save progress" }).click();
+  await expect(page.getByRole("main").getByRole("status")).toContainText("Saved: Passed");
+  await page.goto("/training");
+  await expect(page.getByText("New to C? Start here")).toHaveCount(0);
+  await expect(page.getByText("1 / 8")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.screenshot({
+    path: "artifacts/ui/recruitment/1280x800-training-student-dashboard.png",
+    fullPage: true,
+  });
+});
+
+test("a missing catalog entry leaves other lessons and all eight progress columns available", async ({
+  page, context, request,
+}) => {
+  const file = "artifacts/ui/training-range/README.md";
+  const catalog = readFileSync(file, "utf8");
+  try {
+    writeFileSync(file, catalog.split("\n").filter((line) => !line.includes("00-lesson.md")).join("\n"));
+    await login(context, request);
+    await page.goto("/training");
+    await expect(page.getByText(/Some modules are unavailable/)).toBeVisible();
+    await expect(page.getByText("0 / 8")).toBeVisible();
+    await page.getByRole("link", { name: /Start module 01/i }).click();
+    await expect(page.getByRole("heading", { name: "Lesson 01" })).toBeVisible();
+    await page.goto("/training/00");
+    await expect(page.getByText(/This lesson is unavailable/)).toBeVisible();
+    await expect(page.getByLabel("Your progress")).toHaveCount(0);
+    await login(context, request, "coach");
+    await page.goto("/training/roster");
+    await expect(page.getByRole("columnheader", { name: "#00" })).toBeVisible();
+    await expect(page.getByRole("link", { name: /#00/ })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: /#01/ })).toHaveAttribute("href", "/training/01");
+    writeFileSync(file, "");
+    await page.reload();
+    await expect(page.locator(".lab-summary")).toContainText("Finished: 0");
+    await page.goto("/training/setup");
+    await expect(page.getByText(/The setup guide is unavailable/)).toBeVisible();
+  } finally {
+    writeFileSync(file, catalog);
+  }
 });
 
 test("mobile menu supports keyboard focus, escape, navigation and active states", async ({
@@ -210,13 +288,98 @@ test("login failure, signup, profile completion, update and signout", async ({
   await page.getByLabel("Full Name").fill("Test Member");
   await page.getByLabel("Username").fill("new_member");
   await page.getByRole("button", { name: "Save changes" }).click();
-  await expect(page.getByRole("status")).toContainText("Profile updated.");
+  await expect(page.getByRole("main").getByRole("status")).toContainText("Profile updated.");
   const state = await (await request.get(`${fixture}/__state`)).json();
   expect(state.profiles.find((p) => p.id === "incomplete").username).toBe(
     "new_member",
   );
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL("/login");
+});
+test("login form preserves allowlisted training destination", async ({ page }) => {
+  await page.goto("/login?next=%2Ftraining%2F07");
+  await page.getByLabel("Email", { exact: true }).fill("member@ssl.test");
+  await page.getByLabel("Password", { exact: true }).fill("correct-password");
+  await page.getByRole("button", { name: "Log in", exact: true }).click();
+  await expect(page).toHaveURL("/training/07");
+  await expect(page.getByRole("heading", { name: "Lesson 07" })).toBeVisible();
+});
+test("login form ignores unsafe next destinations", async ({ page }) => {
+  for (const next of [
+    "https://evil.example/training/07",
+    "//evil.example/training/07",
+    "/admin",
+  ]) {
+    await page.goto(`/login?next=${encodeURIComponent(next)}`);
+    await page.getByLabel("Email", { exact: true }).fill("member@ssl.test");
+    await page.getByLabel("Password", { exact: true }).fill("correct-password");
+    await page.getByRole("button", { name: "Log in", exact: true }).click();
+    await expect(page).toHaveURL("/account");
+  }
+});
+test("immediate signup preserves allowlisted training destination", async ({
+  page,
+}) => {
+  await page.goto("/login?next=%2Ftraining%2F07");
+  await page.getByLabel("Email", { exact: true }).fill("newstudent@ssl.test");
+  await page.getByLabel("Password", { exact: true }).fill("correct-password");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page).toHaveURL("/training/07");
+  await expect(page.getByRole("heading", { name: "Lesson 07" })).toBeVisible();
+});
+test("confirmation-required signup returns through the email link to training", async ({
+  page,
+  request,
+}) => {
+  await request.post(`${fixture}/__reset`, {
+    data: { scenario: "confirm-signup" },
+  });
+  await page.goto("/login?next=%2Ftraining%2F07");
+  await page.getByLabel("Email", { exact: true }).fill("newstudent@ssl.test");
+  await page.getByLabel("Password", { exact: true }).fill("correct-password");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("main").getByRole("status")).toContainText(/check your email/i);
+  await expect(page).toHaveURL(/\/login\?next=%2Ftraining%2F07/);
+  const state = await (await request.get(`${fixture}/__state`)).json();
+  const pending = state.pending_confirmations.find(
+    (entry) => entry.email === "newstudent@ssl.test",
+  );
+  expect(pending).toBeTruthy();
+  const origin = new URL(page.url()).origin;
+  expect(pending.redirect_to).toBe(`${origin}/training/07`);
+  const params = new URLSearchParams({
+    token_hash: pending.token_hash,
+    type: "email",
+    next: pending.redirect_to,
+  });
+  await page.goto(`/auth/confirm?${params}`);
+  await expect(page).toHaveURL("/training/07");
+  await expect(page.getByRole("heading", { name: "Lesson 07" })).toBeVisible();
+  const verified = await (await request.get(`${fixture}/__state`)).json();
+  expect(verified.pending_confirmations).toHaveLength(0);
+});
+test("confirmation callback ignores untrusted next destinations", async ({
+  page,
+  request,
+}) => {
+  await request.post(`${fixture}/__reset`, {
+    data: { scenario: "confirm-signup" },
+  });
+  await page.goto("/login");
+  await page.getByLabel("Email", { exact: true }).fill("newstudent@ssl.test");
+  await page.getByLabel("Password", { exact: true }).fill("correct-password");
+  await page.getByRole("button", { name: "Create account" }).click();
+  await expect(page.getByRole("main").getByRole("status")).toContainText(/check your email/i);
+  const state = await (await request.get(`${fixture}/__state`)).json();
+  const pending = state.pending_confirmations[0];
+  const params = new URLSearchParams({
+    token_hash: pending.token_hash,
+    type: "email",
+    next: "https://evil.example/training/07",
+  });
+  await page.goto(`/auth/confirm?${params}`);
+  await expect(page).toHaveURL("/account");
+  await expect(page).toHaveURL(/^http:\/\/localhost:3100\/account$/);
 });
 test("password reset request, invalid link and successful password update", async ({
   page,
@@ -226,7 +389,7 @@ test("password reset request, invalid link and successful password update", asyn
   await page.goto("/login");
   await page.getByLabel("Email for reset").fill("member@ssl.test");
   await page.getByRole("button", { name: "Send reset link" }).click();
-  await expect(page.getByRole("status")).toContainText(
+  await expect(page.getByRole("main").getByRole("status")).toContainText(
     "a reset link is on the way",
   );
   await page.goto("/reset-password");
@@ -245,7 +408,7 @@ test("password reset request, invalid link and successful password update", asyn
   );
   await page.getByLabel("Confirm password").fill("correct-password");
   await page.getByRole("button", { name: "Update password" }).click();
-  await expect(page.getByRole("status")).toContainText("Password updated.");
+  await expect(page.getByRole("main").getByRole("status")).toContainText("Password updated.");
 });
 test("admin guards and event creation, editing and deletion", async ({
   page,

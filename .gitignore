@@ -58,9 +58,4 @@ CLAUDE.md
 READMEold.md
 /newthing
 /artifacts
-/tests
-tests/
-tests/ui/start-app.cjs
-tests/ui/fixture-server.cjs
-tests/event-ctf.test.cjs
 SSL FALL 2026 GBM.pdf

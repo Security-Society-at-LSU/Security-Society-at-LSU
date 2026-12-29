@@ -4,6 +4,11 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 
 import { createClient } from '../../../utils/supabase/server'
+import {
+  confirmationRedirectUrl,
+  configuredSiteUrl,
+  safeReturnPath,
+} from '../../../utils/auth/returnPath'
 
 const emailPattern = /^[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+$/
 const MIN_PASSWORD_LENGTH = 8
@@ -40,9 +45,15 @@ export async function authenticate(_prevState, formData) {
   }
 
   const supabase = await createClient()
+  const next = safeReturnPath(formData.get('next'))
 
   if (intent === 'signup') {
-    const { error } = await supabase.auth.signUp({ email, password })
+    const emailRedirectTo = confirmationRedirectUrl(next)
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      ...(emailRedirectTo ? { options: { emailRedirectTo } } : {}),
+    })
 
     if (error) {
       const loweredMessage = error.message?.toLowerCase() || ''
@@ -52,6 +63,13 @@ export async function authenticate(_prevState, formData) {
       }
 
       return { type: 'error', message: genericErrorMessage(intent) }
+    }
+
+    if (!data?.session) {
+      return {
+        type: 'success',
+        message: 'Check your email to confirm your account, then log in.',
+      }
     }
   } else {
     const { error } = await supabase.auth.signInWithPassword({ email, password })
@@ -68,11 +86,7 @@ export async function authenticate(_prevState, formData) {
   }
 
   revalidatePath('/', 'layout')
-  const next = formData.get('next')
-  if (intent === 'login' && typeof next === 'string' && /^\/training(\/(0[0-7]|setup|roster|access))?$/.test(next)) {
-    redirect(next)
-  }
-  redirect('/account')
+  redirect(next)
 }
 
 export async function sendReset(prevState, formData) {
@@ -87,9 +101,7 @@ export async function sendReset(prevState, formData) {
     return { type: 'error', message: 'Enter a valid email address.' }
   }
 
-  const siteUrl =
-    process.env.NEXT_PUBLIC_SITE_URL ||
-    (process.env.NEXT_PUBLIC_VERCEL_URL ? `https://${process.env.NEXT_PUBLIC_VERCEL_URL}` : '')
+  const siteUrl = configuredSiteUrl()
 
   if (!siteUrl) {
     return { type: 'error', message: 'Site URL is not configured.' }
