@@ -14,11 +14,12 @@ export const metadata = { title: "Lesson | Security Society at LSU", robots: { i
 export default async function LessonPage({ params }) {
   const { module: id } = await params;
   const isSetup = id === "setup";
-  if (!isSetup && !/^0[1-7]$/.test(id)) notFound();
+  if (!isSetup && !/^0[0-7]$/.test(id)) notFound();
   const auth = await trainingAccess(`/training/${id}`);
   const { modules, setup } = await getCatalog();
   const lesson = modules.find((item) => item.id === id);
-  const next = modules[isSetup ? 0 : Number(id)];
+  const index = modules.findIndex((item) => item.id === id);
+  const next = isSetup ? modules[0] : modules[index + 1];
   const [source, progress] = await Promise.all(isSetup ? [setup, null] : [readRange(lesson.file), getProgress(auth)]);
   if (!source) throw new Error("Lesson unavailable");
   const title = isSetup ? "Set up your workstation" : lesson.title;

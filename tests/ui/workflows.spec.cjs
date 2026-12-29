@@ -50,7 +50,7 @@ test("training keeps guests out of lessons and instructor tools", async ({ page,
   await page.goto("/training/07");
   await expect(page).toHaveURL(/\/login\?next=%2Ftraining%2F07/);
   await login(context, request, "guest");
-  for (const path of ["/training/07", "/training/setup", "/training/access", "/training/roster"]) {
+  for (const path of ["/training/00", "/training/07", "/training/setup", "/training/access", "/training/roster"]) {
     await page.goto(path);
     await expect(page.getByRole("heading", { name: "Member access required." })).toBeVisible();
     await expect(page.getByText("Manage access", { exact: true })).toHaveCount(0);

@@ -1,6 +1,7 @@
 /* Keep the dotted horizon behind long lesson text and status labels. */
 :global(.lab-page):has(.hub, .lesson, .members, .roster) :global(.lab-horizon) {
   opacity: 0.12;
+  animation: none; /* its breathing would override the opacity */
 }
 .hub {
   display: grid;
@@ -13,8 +14,19 @@
   display: grid;
   gap: 20px;
 }
-.modules {
+.main {
   grid-area: 1 / 1;
+  display: grid;
+  gap: 28px;
+  min-width: 0;
+}
+.start h2 { font-size: 20px; }
+.start p { margin-top: 8px; font-size: 15px; line-height: 1.5; }
+.start ol { display: grid; gap: 10px; margin-top: 16px; padding-left: 1.4em; list-style: decimal; font-size: 15px; line-height: 1.5; }
+.start li::marker { color: var(--ice-blue); }
+.start ol + p { margin-top: 16px; }
+.start a { color: var(--terminal-green); text-decoration: underline; text-underline-offset: 3px; }
+.modules {
   border-top: 1px solid var(--line);
 }
 .row {
@@ -96,6 +108,7 @@
 .members form button { padding-inline: 16px; }
 @media (max-width: 1000px) {
   .hub { display: flex; flex-direction: column; align-items: stretch; }
+  .main { gap: 20px; }
   .sidebar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tools { grid-column: 1 / -1; }
   .setup { align-content: center; }

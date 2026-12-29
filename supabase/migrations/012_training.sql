@@ -10,7 +10,7 @@ create table public.training_members (
 );
 create table public.training_progress (
   user_id uuid not null references public.training_members(user_id) on delete cascade,
-  module_id text not null check (module_id ~ '^0[1-7]$'),
+  module_id text not null check (module_id ~ '^0[0-7]$'),
   status text not null check (status in ('new', 'working', 'help', 'passed')),
   primary key (user_id, module_id)
 );

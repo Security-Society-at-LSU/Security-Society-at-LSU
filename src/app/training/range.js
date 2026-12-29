@@ -30,10 +30,10 @@ export async function readRange(file) {
 // The range README is the catalog: [NN Title](training/NN-name.md) | goal | platform.
 export async function getCatalog() {
   const readme = await readRange('README.md');
-  const row = /^\| \[(0[1-7]) ([^\]]+)\]\((training\/\1-[a-z0-9-]+\.md)\) \| ([^|]+) \| ([^|]+) \|\r?$/gm;
+  const row = /^\| \[(0[0-7]) ([^\]]+)\]\((training\/\1-[a-z0-9-]+\.md)\) \| ([^|]+) \| ([^|]+) \|\r?$/gm;
   const modules = Array.from(readme.matchAll(row), ([, id, title, file, goal, platform]) =>
     ({ id, title, file, goal, platform }));
-  if (modules.map(({ id }) => id).join() !== '01,02,03,04,05,06,07') {
+  if (modules.map(({ id }) => id).join() !== '00,01,02,03,04,05,06,07') {
     throw new Error('Unexpected training catalog');
   }
   const setup = readme.match(/^## Setup and first boot[^\n]*\n([\s\S]+)/m)?.[1];

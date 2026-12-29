@@ -30,7 +30,7 @@ export default async function TrainingPage() {
     <PageShell user={user} profile={profile} currentPath="/training">
       <Breadcrumbs items={[{ label: "Home", href: "/" }, { label: "Training" }]} />
       <PageHeading eyebrow="SSL / Embedded security" title="eCTF practice range"
-        description="Train for MITRE’s embedded CTF on two emulated boards. Start with the first bytes the CPU reads and work up to a secure bootloader. No hardware required." />
+        description="Train for MITRE’s embedded CTF on two emulated boards. Start with C and the stack, then work up to a secure bootloader. No hardware required." />
       <div className={styles.hub}>
         <div className={styles.sidebar}>
           <Panel>
@@ -40,7 +40,7 @@ export default async function TrainingPage() {
             </div>
             <progress aria-label="Modules passed" className="lab-progress my-4 h-2 w-full" value={passed} max={modules.length} />
             <p className="lab-muted mb-5 text-sm">{next ? "Run the checks locally, then report your result on the lesson page." : "All modules passed. Revisit any lesson to practice again."}</p>
-            <ActionLink className="w-full" prefetch={false} href={next ? `/training/${next.id}` : "/training/01"}>
+            <ActionLink className="w-full" prefetch={false} href={`/training/${(next || modules[0]).id}`}>
               {next ? `${Object.keys(progress).length ? "Continue with" : "Start"} module ${next.id}` : "Review modules"} <span aria-hidden="true">→</span>
             </ActionLink>
           </Panel>
@@ -55,17 +55,31 @@ export default async function TrainingPage() {
             {membership === "manager" && <Link href="/training/access" prefetch={false}>Manage access <span aria-hidden="true">→</span></Link>}
           </nav>}
         </div>
-        <section aria-label="Training modules" className={styles.modules}>
-          {modules.map(({ id, title, goal }) => {
-            const status = statuses[progress[id] || "new"];
-            return <Link key={id} href={`/training/${id}`} prefetch={false} className={styles.row}>
-              <span className={styles.number}>{id}</span>
-              <div><h2>{title}</h2><p className="lab-muted">{goal}</p></div>
-              <Badge tone={status.tone}>{status.label}</Badge>
-              <span className={styles.arrow} aria-hidden="true">→</span>
-            </Link>;
-          })}
-        </section>
+        <div className={styles.main}>
+          {progress["00"] !== "passed" && (
+            <Panel as="section" aria-labelledby="new-to-c" className={styles.start}>
+              <h2 id="new-to-c">New to C? Start here</h2>
+              <p className="lab-muted">You don’t need to know C or what a stack pointer is. Do these three things before Module 01.</p>
+              <ol>
+                <li>Take the free <a href="https://kodewick.com/en/learn/c/" target="_blank" rel="noreferrer">Learn C course</a> in your browser. Do lessons 1–19, then <a href="https://kodewick.com/en/learn/c/structs/" target="_blank" rel="noreferrer">23</a>, <a href="https://kodewick.com/en/learn/c/struct-pointers/" target="_blank" rel="noreferrer">24</a> and <a href="https://kodewick.com/en/learn/c/bitwise/" target="_blank" rel="noreferrer">29</a>. About 5.5 hours, no account needed.</li>
+                <li>Watch <a href="https://youtu.be/Ju4KivZIL1g" target="_blank" rel="noreferrer">Functions in C and the call stack</a>. 17 minutes, no board needed.</li>
+                <li><Link href="/training/setup" prefetch={false}>Set up your workstation</Link>, then do <Link href="/training/00" prefetch={false}>Module 00</Link> and watch a stack pointer move on our emulated chip.</li>
+              </ol>
+              <p className="lab-muted">Prefer lectures? Watch Harvard’s CS50x weeks <a href="https://cs50.harvard.edu/x/weeks/1/" target="_blank" rel="noreferrer">1</a>, <a href="https://cs50.harvard.edu/x/weeks/2/" target="_blank" rel="noreferrer">2</a> and <a href="https://cs50.harvard.edu/x/weeks/4/" target="_blank" rel="noreferrer">4</a> instead of step 1. Already know C? Skip to step 3.</p>
+            </Panel>
+          )}
+          <section aria-label="Training modules" className={styles.modules}>
+            {modules.map(({ id, title, goal }) => {
+              const status = statuses[progress[id] || "new"];
+              return <Link key={id} href={`/training/${id}`} prefetch={false} className={styles.row}>
+                <span className={styles.number}>{id}</span>
+                <div><h2>{title}</h2><p className="lab-muted">{goal}</p></div>
+                <Badge tone={status.tone}>{status.label}</Badge>
+                <span className={styles.arrow} aria-hidden="true">→</span>
+              </Link>;
+            })}
+          </section>
+        </div>
       </div>
     </PageShell>
   );

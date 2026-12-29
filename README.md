@@ -238,7 +238,7 @@ returning email;
 
 In **Training → Manage access**, enter a member's account email and select Student or Instructor. Pending entries activate when the member opens Training after confirming the email. No invitation is sent. Instructors can see usernames and self-reported results, not the email list. Revoking access retains progress. After a verified account email change, grant the new email to rebind the same student or instructor. Conflicting grants and manager changes require a database operator: verify the account UUID and update its existing `training_members` row rather than deleting progress. A website admin is not automatically enrolled.
 
-For local lessons set `TRAINING_RANGE_DIR` to the absolute path of a private range checkout. On Vercel set `TRAINING_RANGE_TOKEN` to a server-only fine-grained token with read-only Contents permission on the range repository alone. Set `TRAINING_RANGE_REF` to the same revision as your checkout (defaults to `main`). Use a revision containing all seven modules. Do not expose the token to client code or untrusted preview builds. Lesson access does not grant GitHub permissions; students also need read access to download the local tools.
+For local lessons set `TRAINING_RANGE_DIR` to the absolute path of a private range checkout. On Vercel set `TRAINING_RANGE_TOKEN` to a server-only fine-grained token with read-only Contents permission on the range repository alone. Set `TRAINING_RANGE_REF` to the same revision as your checkout (defaults to `main`). Use a revision containing all eight modules. Do not expose the token to client code or untrusted preview builds. Lesson access does not grant GitHub permissions; students also need read access to download the local tools.
 
 ### 5. Run the application
 

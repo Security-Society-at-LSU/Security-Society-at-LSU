@@ -7,7 +7,7 @@ import { statuses } from './status';
 export async function reportProgress(previous, formData) {
   const id = formData.get('module');
   const status = formData.get('status');
-  if (typeof id !== 'string' || !/^0[1-7]$/.test(id) || !Object.hasOwn(statuses, status)) {
+  if (typeof id !== 'string' || !/^0[0-7]$/.test(id) || !Object.hasOwn(statuses, status)) {
     return { error: 'Choose a module and a valid status.' };
   }
   const { user, supabase, membership } = await trainingAccess();
